@@ -1,0 +1,28 @@
+PROJECT NAME- GeoVision AI: Satellite-Based Environmental Monitoring & Change Detection System
+
+STEP 1: CMD me Project Set karo
+
+pip install flask earthengine-api reportlab requests
+
+pip install flask earthengine-api reportlab requests flask-sqlalchemy flask-login werkzeug
+
+earthengine set_project wide-plating-487108-r0
+
+🔹 STEP 2: app.py me confirm karo
+
+app.py me ye line honi chahiye:
+
+ee.Initialize(project='wide-plating-487108-r0')
+
+
+Agar sirf ee.Initialize() hai to replace kar do.
+
+🔹 STEP 3: Project Run karo
+python app.py
+
+
+Install Dependencies: Run pip install flask earthengine-api reportlab requests in your terminal.
+Authenticate Earth Engine: Run earthengine authenticate in your terminal and follow the prompts to log in.
+Project Registration: Ensure your Google Cloud project (e.g., 'wide-plating-487108-r0') is registered for EE access (as discussed earlier).
+Folder Setup: Create the folder structure as shown. Place app.py and index.html in their respective locations. Create the reports/ folder manually.
+Run the App: Execute python app.py. Open http://127.0.0.1:5000 in your browser.

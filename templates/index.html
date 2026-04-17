@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NDVI Analyzer</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root { --bg-color: #f8f9fa; --text-color: #333; --card-bg: #fff; }
+        [data-theme="dark"] { --bg-color: #121212; --text-color: #e0e0e0; --card-bg: #1e1e1e; }
+        body { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); font-family: 'Segoe UI', sans-serif; color: var(--text-color); background-color: var(--bg-color); transition: background-color 0.3s; }
+        .hero { background: rgba(255, 255, 255, 0.9); border-radius: 15px; padding: 40px; margin: 50px auto; box-shadow: 0 10px 30px rgba(0,0,0,0.2); text-align: center; }
+        .hero h1 { font-size: 3rem; font-weight: bold; color: #4a4a4a; margin-bottom: 20px; }
+        .hero p { font-size: 1.2rem; color: #666; }
+        .form-container { background: var(--card-bg); border-radius: 15px; padding: 30px; margin: 30px auto; box-shadow: 0 8px 25px rgba(0,0,0,0.15); max-width: 800px; transition: background-color 0.3s; }
+        .btn-analyze { background: linear-gradient(45deg, #28a745, #20c997); border: none; color: white; padding: 12px 30px; border-radius: 25px; font-size: 1.1rem; transition: transform 0.3s; }
+        .btn-analyze:hover { transform: scale(1.05); }
+        .result { margin-top: 20px; padding: 20px; border-radius: 10px; text-align: center; font-size: 1.5rem; font-weight: bold; }
+        .ndvi-high { background-color: #d4edda; color: #155724; }
+        .ndvi-medium { background-color: #fff3cd; color: #856404; }
+        .ndvi-low { background-color: #f8d7da; color: #721c24; }
+        
+        /* Map Fix - Important for Zoom */
+        #map { 
+            height: 500px; 
+            width: 100%; 
+            border-radius: 10px; 
+            margin-top: 20px; 
+            z-index: 1;
+        }
+        
+        .loading { display: none; text-align: center; margin-top: 20px; }
+        .spinner-border { width: 3rem; height: 3rem; }
+        .error { color: #dc3545; font-size: 0.9rem; margin-top: 10px; }
+        .layer-control { margin-top: 10px; }
+        .auth-section { text-align: center; margin-bottom: 20px; }
+        .interpretation { margin-top: 10px; font-size: 1rem; font-weight: normal; display: none; }
+        #chart-container { margin-top: 20px; display: none; }
+        #trend-chart { max-width: 100%; height: 300px; }
+        .theme-toggle { position: fixed; top: 20px; right: 20px; z-index: 1000; }
+        
+        /* Google Maps Style Autocomplete */
+        .autocomplete-list { 
+            position: absolute; 
+            background: white; 
+            border: 1px solid #ddd; 
+            border-radius: 8px; 
+            max-height: 300px; 
+            overflow-y: auto; 
+            z-index: 1000; 
+            width: 100%; 
+            display: none; 
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        .autocomplete-item { 
+            padding: 12px 15px; 
+            cursor: pointer; 
+            border-bottom: 1px solid #f0f0f0; 
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .autocomplete-item:hover { background: #f8f9fa; }
+        .autocomplete-item:last-child { border-bottom: none; }
+        .autocomplete-icon { font-size: 1.2rem; }
+        .autocomplete-text { display: flex; flex-direction: column; }
+        .autocomplete-title { font-weight: 600; color: #333; }
+        .autocomplete-sub { font-size: 0.85rem; color: #666; }
+        .autocomplete-loading { padding: 15px; text-align: center; color: #666; }
+    </style>
+</head>
+<body>
+    <button class="btn btn-secondary theme-toggle" id="theme-toggle">🌙 Dark Mode</button>
+    <div class="container">
+        <div class="hero">
+            <h1>🌿 NDVI Analyzer</h1>
+            <p>Analyze vegetation health with satellite previews, historical trends, and future predictions. Register first, then login to access features.</p>
+        </div>
+        <div class="form-container">
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ 'danger' if category == 'error' else 'success' }}">{{ message }}</div>
+                    {% endfor %}
+                {% endif %}
+            {% endwith %}
+            {% if current_user.is_authenticated %}
+                <div class="auth-section">
+                    <p>Welcome, {{ current_user.email }}! <a href="{{ url_for('logout') }}" class="btn btn-secondary">Logout</a></p>
+                </div>
+                <form id="ndvi-form">
+                    <div class="mb-3 position-relative">
+                        <label for="location" class="form-label">Location</label>
+                        <input type="text" class="form-control" id="location" placeholder="Type city name (e.g., New York)" autocomplete="off" required>
+                        <div id="autocomplete-list" class="autocomplete-list"></div>
+                        <div id="location-error" class="error" style="display: none;"></div>
+                    </div>
+                    <button type="submit" class="btn btn-analyze w-100">Analyze NDVI</button>
+                </form>
+                <div class="layer-control">
+                    <label for="layer-select" class="form-label">Visualization Mode:</label>
+                    <select id="layer-select" class="form-select">
+                        <option value="rgb">RGB (Natural Color)</option>
+                        <option value="ndvi">NDVI</option>
+                        <option value="false_color">False Color (NIR-R-G)</option>
+                    </select>
+                </div>
+                <div id="map"></div>
+                <div class="loading" id="loading">
+                    <div class="spinner-border text-success" role="status"><span class="visually-hidden">Loading...</span></div>
+                    <p>Calculating NDVI...</p>
+                </div>
+                <div id="result" class="result" style="display: none;">
+                    <div id="ndvi-value"></div>
+                    <button id="show-detail" class="btn btn-info mt-2">Show Detail</button>
+                    <div id="interpretation" class="interpretation"></div>
+                </div>
+                
+                <!-- View Chart Buttons (Initially Hidden) -->
+                <div id="chart-buttons" style="display: none;">
+                    <button id="view-historical-chart" class="btn btn-primary w-100 mt-3">📊 View Historical Chart</button>
+                    <button id="view-future-chart" class="btn btn-warning w-100 mt-2">🔮 View Future Prediction</button>
+                </div>
+                
+                <!-- Chart Container -->
+                <div id="chart-container">
+                    <h5>NDVI Trends (Newest First)</h5>
+                    <canvas id="trend-chart"></canvas>
+                </div>
+                
+                <button id="download-pdf" class="btn btn-primary w-100 mt-3" style="display: none;">Download PDF Report</button>
+                <button id="export-csv" class="btn btn-success w-100 mt-2" style="display: none;">Export as CSV</button>
+            {% else %}
+                <div class="auth-section">
+                    <p>Please register first, then login to access the NDVI analyzer.</p>
+                    <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#registerModal">Register</button>
+                    <button class="btn btn-secondary" data-bs-toggle="modal" data-bs-target="#loginModal">Login</button>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Register Modal -->
+    <div class="modal fade" id="registerModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Register</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <form method="POST" action="{{ url_for('register') }}">
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label for="registerEmail" class="form-label">Email</label>
+                            <input type="email" class="form-control" id="registerEmail" name="email" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="registerPassword" class="form-label">Password</label>
+                            <input type="password" class="form-control" id="registerPassword" name="password" required>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                        <button type="submit" class="btn btn-primary">Register</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Login Modal -->
+    <div class="modal fade" id="loginModal" tabindex="-1">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title">Login</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <form method="POST" action="{{ url_for('login') }}">
+                    <div class="modal-body">
+                        <div class="mb-3">
+                            <label for="loginEmail" class="form-label">Email</label>
+                            <input type="email" class="form-control" id="loginEmail" name="email" required>
+                        </div>
+                        <div class="mb-3">
+                            <label for="loginPassword" class="form-label">Password</label>
+                            <input type="password" class="form-control" id="loginPassword" name="password" required>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+                        <button type="submit" class="btn btn-primary">Login</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+
+    {% if current_user.is_authenticated %}
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        const mapDiv = document.getElementById('map');
+        if (mapDiv) {
+            // Initialize Map with Zoom Controls Enabled
+            const map = L.map('map', {
+                zoomControl: true,
+                scrollWheelZoom: true,
+                doubleClickZoom: true
+            }).setView([20, 0], 2);
+            
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap contributors'
+            }).addTo(map);
+            
+            console.log('Map loaded successfully with zoom enabled');
+            let marker, currentLayer, currentLat, currentLon, currentNdvi, currentInterpretation, trendChart;
+
+            // Dark Mode Toggle
+            const themeToggle = document.getElementById('theme-toggle');
+            themeToggle.addEventListener('click', () => {
+                const body = document.body;
+                if (body.getAttribute('data-theme') === 'dark') {
+                    body.removeAttribute('data-theme');
+                    themeToggle.textContent = '🌙 Dark Mode';
+                } else {
+                    body.setAttribute('data-theme', 'dark');
+                    themeToggle.textContent = '☀️ Light Mode';
+                }
+            });
+
+            // Autocomplete for Location Input (Google Maps Style)
+            const locationInput = document.getElementById('location');
+            const autocompleteList = document.getElementById('autocomplete-list');
+            let debounceTimer;
+
+            locationInput.addEventListener('input', function() {
+                const query = this.value.trim();
+                
+                clearTimeout(debounceTimer);
+                debounceTimer = setTimeout(() => {
+                    if (query.length < 3) {
+                        autocompleteList.style.display = 'none';
+                        return;
+                    }
+                    
+                    autocompleteList.innerHTML = '<div class="autocomplete-loading">Searching...</div>';
+                    autocompleteList.style.display = 'block';
+                    
+                    fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1`)
+                        .then(response => response.json())
+                        .then(data => {
+                            autocompleteList.innerHTML = '';
+                            if (data.length > 0) {
+                                data.forEach(item => {
+                                    const li = document.createElement('div');
+                                    li.className = 'autocomplete-item';
+                                    
+                                    const address = item.address;
+                                    const title = item.display_name.split(',')[0];
+                                    const sub = address.city || address.town || address.village || address.country || '';
+                                    
+                                    li.innerHTML = `
+                                        <div class="autocomplete-icon">📍</div>
+                                        <div class="autocomplete-text">
+                                            <span class="autocomplete-title">${title}</span>
+                                            <span class="autocomplete-sub">${sub}</span>
+                                        </div>
+                                    `;
+                                    
+                                    li.addEventListener('click', () => {
+                                        locationInput.value = item.display_name;
+                                        updateLocationAndAnalyze(
+                                            parseFloat(item.lat), 
+                                            parseFloat(item.lon), 
+                                            item.display_name
+                                        );
+                                        autocompleteList.style.display = 'none';
+                                    });
+                                    
+                                    autocompleteList.appendChild(li);
+                                });
+                            } else {
+                                autocompleteList.innerHTML = '<div class="autocomplete-loading">No results found</div>';
+                            }
+                        })
+                        .catch(() => {
+                            autocompleteList.innerHTML = '<div class="autocomplete-loading">Error loading suggestions</div>';
+                        });
+                }, 500);
+            });
+
+            // Hide autocomplete on outside click
+            document.addEventListener('click', function(e) {
+                if (!locationInput.contains(e.target) && !autocompleteList.contains(e.target)) {
+                    autocompleteList.style.display = 'none';
+                }
+            });
+
+            // Map Click Handler
+            map.on('click', async function(e) {
+                currentLat = e.latlng.lat;
+                currentLon = e.latlng.lng;
+                
+                try {
+                    const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${currentLat}&lon=${currentLon}`);
+                    const data = await response.json();
+                    document.getElementById('location').value = data.display_name || `${currentLat.toFixed(4)}, ${currentLon.toFixed(4)}`;
+                    updateLocationAndAnalyze(currentLat, currentLon, data.display_name                     || `${currentLat.toFixed(4)}, ${currentLon.toFixed(4)}`);
+                } catch { 
+                    document.getElementById('location').value = `${currentLat.toFixed(4)}, ${currentLon.toFixed(4)}`;
+                    updateLocationAndAnalyze(currentLat, currentLon, `${currentLat.toFixed(4)}, ${currentLon.toFixed(4)}`);
+                }
+            });
+
+            // Location Change Par Auto-Update Function
+            async function updateLocationAndAnalyze(lat, lon, locationName = null) {
+                currentLat = lat;
+                currentLon = lon;
+                
+                // Update location input if name provided
+                if (locationName) {
+                    document.getElementById('location').value = locationName;
+                }
+                
+                updateMarker();
+                updateLayer();
+                
+                // Show loading
+                document.getElementById('loading').style.display = 'block';
+                document.getElementById('result').style.display = 'none';
+                document.getElementById('chart-container').style.display = 'none';
+                document.getElementById('chart-buttons').style.display = 'none';
+                document.getElementById('download-pdf').style.display = 'none';
+                document.getElementById('export-csv').style.display = 'none';
+                
+                try {
+                    // Fetch NDVI data
+                    const response = await fetch('/analyze', { 
+                        method: 'POST', 
+                        headers: {'Content-Type': 'application/json'}, 
+                        body: JSON.stringify({ lat: currentLat, lon: currentLon }) 
+                    });
+                    
+                    const data = await response.json();
+                    
+                    if (data.error) { 
+                        alert(data.error); 
+                        document.getElementById('loading').style.display = 'none';
+                        return; 
+                    }
+                    
+                    currentNdvi = data.ndvi;
+                    currentInterpretation = data.interpretation;
+                    
+                    document.getElementById('loading').style.display = 'none';
+                    
+                    // Update result display
+                    const resultDiv = document.getElementById('result');
+                    let className = currentNdvi > 0.6 ? 'ndvi-high' : currentNdvi > 0.3 ? 'ndvi-medium' : 'ndvi-low';
+                    resultDiv.className = `result ${className}`;
+                    document.getElementById('ndvi-value').innerHTML = `NDVI Value: ${currentNdvi.toFixed(4)}`;
+                    document.getElementById('interpretation').innerHTML = currentInterpretation.replace(/\n/g, '<br>');
+                    resultDiv.style.display = 'block';
+                    
+                    // Show chart buttons
+                    document.getElementById('chart-buttons').style.display = 'block';
+                    document.getElementById('download-pdf').style.display = 'block';
+                    document.getElementById('export-csv').style.display = 'block';
+                    
+                } catch (error) {
+                    alert('Analysis failed: ' + error.message);
+                    document.getElementById('loading').style.display = 'none';
+                }
+            }
+
+            async function geocodeLocation(location) {
+                const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(location)}&limit=1`);
+                const data = await response.json();
+                if (data.length > 0) return { lat: parseFloat(data[0].lat), lon: parseFloat(data[0].lon) };
+                throw new Error('Location not found');
+            }
+
+            function updateMarker() {
+                if (marker) {
+                    marker.setLatLng([currentLat, currentLon]);
+                } else {
+                    marker = L.marker([currentLat, currentLon]).addTo(map);
+                }
+            }
+
+            async function updateLayer() {
+                if (!currentLat || !currentLon) return;
+                const mode = document.getElementById('layer-select').value;
+                const response = await fetch(`/get_map_tiles/${mode}/${currentLat}/${currentLon}`);
+                const data = await response.json();
+                if (currentLayer) map.removeLayer(currentLayer);
+                currentLayer = L.tileLayer(data.tileUrl).addTo(map);
+            }
+
+            document.getElementById('layer-select').addEventListener('change', updateLayer);
+
+            document.getElementById('ndvi-form').addEventListener('submit', async function(e) {
+                e.preventDefault();
+                const location = document.getElementById('location').value.trim();
+                const errorDiv = document.getElementById('location-error');
+                errorDiv.style.display = 'none';
+                try {
+                    const coords = await geocodeLocation(location);
+                    updateMarker();
+                    updateLayer();
+                    document.getElementById('loading').style.display = 'none';
+                } catch (error) {
+                    errorDiv.textContent = 'Invalid location.';
+                    errorDiv.style.display = 'block';
+                }
+            });
+
+            // View Historical Chart Button
+            document.getElementById('view-historical-chart').addEventListener('click', function() {
+                document.getElementById('chart-container').style.display = 'block';
+                loadHistoricalTrends();
+            });
+
+            // View Future Prediction Button
+            document.getElementById('view-future-chart').addEventListener('click', async function() {
+                document.getElementById('chart-container').style.display = 'block';
+                
+                const response = await fetch('/predict_future_ndvi', { 
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'}, 
+                    body: JSON.stringify({ lat: currentLat, lon: currentLon }) 
+                });
+                const data = await response.json();
+                
+                if (data.error) {
+                    alert(data.error);
+                    return;
+                }
+                
+                // Get historical data
+                const histResponse = await fetch(`/get_historical_ndvi/${currentLat}/${currentLon}`);
+                const histData = await histResponse.json();
+                
+                if (histData.error) {
+                    alert('Failed to load historical data');
+                    return;
+                }
+                
+                // REVERSE HISTORICAL DATA - Newest first
+                const reversedHistDates = histData.dates.reverse();
+                const reversedHistValues = histData.ndvi_values.reverse();
+                
+                // Combine labels (Historical + Future)
+                const allLabels = [...reversedHistDates, ...data.dates];
+                
+                // Historical data with null for future
+                const historicalData = [...reversedHistValues];
+                
+                // Future data with null for historical
+                const futureData = new Array(reversedHistDates.length).fill(null);
+                futureData.push(...data.predictions);
+                
+                // Update chart
+                const ctx = document.getElementById('trend-chart').getContext('2d');
+                if (trendChart) trendChart.destroy();
+                
+                trendChart = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: allLabels,
+                        datasets: [
+                            {
+                                label: 'Historical NDVI',
+                                data: historicalData,
+                                borderColor: 'rgba(75, 192, 192, 1)',
+                                backgroundColor: 'rgba(75, 192, 192, 0.2)',
+                                fill: true,
+                                tension: 0.4
+                            },
+                            {
+                                label: 'Predicted Future NDVI',
+                                data: futureData,
+                                borderColor: 'rgba(255, 159, 64, 1)',
+                                borderDash: [5, 5],
+                                backgroundColor: 'rgba(255, 159, 64, 0.2)',
+                                fill: true,
+                                tension: 0.4
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        scales: {
+                            y: { beginAtZero: true, max: 1 }
+                        }
+                    }
+                });
+                
+                alert('Future trend predicted! Confidence: ' + (data.confidence * 100) + '%');
+            });
+
+            // Load Historical Trends Function (Newest First)
+            async function loadHistoricalTrends() {
+                const response = await fetch(`/get_historical_ndvi/${currentLat}/${currentLon}`);
+                const data = await response.json();
+                if (data.error) return;
+                
+                // REVERSE THE DATA - Newest first (Left side)
+                const reversedDates = data.dates.reverse();
+                const reversedValues = data.ndvi_values.reverse();
+                
+                document.getElementById('chart-container').style.display = 'block';
+                const ctx = document.getElementById('trend-chart').getContext('2d');
+                if (trendChart) trendChart.destroy();
+                trendChart = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: reversedDates,
+                        datasets: [{
+                            label: 'Historical NDVI',
+                            data: reversedValues,
+                            borderColor: 'rgba(75, 192, 192, 1)',
+                            backgroundColor: 'rgba(75, 192, 192, 0.2)',
+                            fill: true,
+                            tension: 0.4
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        scales: {
+                            y: { beginAtZero: true, max: 1 }
+                        }
+                    }
+                });
+            }
+
+            // Show Detail Button
+            document.getElementById('show-detail').addEventListener('click', function() {
+                const interpDiv = document.getElementById('interpretation');
+                if (interpDiv.style.display === 'none' || interpDiv.style.display === '') {
+                    interpDiv.style.display = 'block';
+                    this.textContent = 'Hide Detail';
+                } else {
+                    interpDiv.style.display = 'none';
+                    this.textContent = 'Show Detail';
+                }
+            });
+
+            // Download PDF Button
+            document.getElementById('download-pdf').addEventListener('click', async function() {
+                const response = await fetch('/generate_pdf', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ lat: currentLat, lon: currentLon, ndvi: currentNdvi, interpretation: currentInterpretation }) });
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'ndvi_report.pdf';
+                    a.click();
+                } else {
+                    alert('PDF download failed.');
+                }
+            });
+
+            // Export CSV Button
+            document.getElementById('export-csv').addEventListener('click', async function() {
+                const response = await fetch('/export_csv', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ lat: currentLat, lon: currentLon, ndvi: currentNdvi, interpretation: currentInterpretation }) });
+                if (response.ok) {
+                    const blob = await response.blob();
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = 'ndvi_data.csv';
+                    a.click();
+                } else {
+                    alert('CSV export failed.');
+                }
+            });
+        }
+    </script>
+    {% endif %}
+</body>
+</html>

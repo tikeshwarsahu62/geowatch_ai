@@ -1,0 +1,6 @@
+
+flask
+earthengine-api
+geemap
+numpy
+reportlab==4.0.9
